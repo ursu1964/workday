@@ -1,0 +1,20 @@
+[
+  {
+    "project": "SEC",
+    "issuetype": "Bug",
+    "summary": "[SOC2 CC6.1] Enforce RBAC allowlist for filesystem paths",
+    "description": "Evidence: src/app/api/content/day/[id]/route.ts\nIssue: Role value used directly in filesystem path construction.\n\nAcceptance Criteria:\n- Role is validated against strict allowlist\n- Path containment enforced\n- Unit tests added",
+    "priority": "High",
+    "assignee": "App Engineering",
+    "duedate": "2026-03-15"
+  },
+  {
+    "project": "SEC",
+    "issuetype": "Bug",
+    "summary": "[SOC2 CC7.2] Replace in-memory rate limiting with shared store",
+    "description": "Evidence: src/middleware.ts\nIssue: In-memory rate limiting not resilient across instances.\n\nAcceptance Criteria:\n- Redis/KV-backed rate limiting implemented\n- Tested across multiple instances",
+    "priority": "Medium",
+    "assignee": "Platform Engineering",
+    "duedate": "2026-03-22"
+  }
+]

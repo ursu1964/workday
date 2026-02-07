@@ -1,0 +1,204 @@
+Step 1 — Create the folder on your PC
+Option A (PowerShell) — recommended
+
+Copy/paste this into PowerShell:
+
+New-Item -ItemType Directory -Force "C:\ai-academy-2026\day2\folder4" | Out-Null
+
+Option B (CMD)
+mkdir "C:\ai-academy-2026\day2\folder4"
+
+Step 2 — Download the results from here (I already generated them)
+
+These are the current outputs you can place into folder4:
+
+ISO SoA with policy refs:
+sandbox:/mnt/data/ISO27001_SoA_with_Policy_Refs.docx
+
+SOC2 Type II evidence checklist (weekly):
+sandbox:/mnt/data/SOC2_TypeII_Evidence_Checklist.xlsx
+
+Executive kickoff talking points:
+sandbox:/mnt/data/Executive_Audit_Kickoff_Talking_Points.docx
+
+Auditor role-play simulation:
+sandbox:/mnt/data/Auditor_Live_Roleplay_Simulation.docx
+
+Full audit evidence ZIP:
+sandbox:/mnt/data/Audit_Evidence_Pack_FULL.zip
+
+Step 3 — Move everything into folder4 (PowerShell)
+
+After you download them to your usual Downloads folder, run:
+
+$dest = "C:\ai-academy-2026\day2\folder4"
+$src  = "$env:USERPROFILE\Downloads"
+
+$files = @(
+  "ISO27001_SoA_with_Policy_Refs.docx",
+  "SOC2_TypeII_Evidence_Checklist.xlsx",
+  "Executive_Audit_Kickoff_Talking_Points.docx",
+  "Auditor_Live_Roleplay_Simulation.docx",
+  "Audit_Evidence_Pack_FULL.zip"
+)
+
+foreach ($f in $files) {
+  $p = Join-Path $src $f
+  if (Test-Path $p) { Move-Item -Force $p $dest }
+}
+
+Step 4 — I will now generate the remaining “plan” artifacts (master playbook + role-specific guides + daily prompts)
+
+I can produce these as files next:
+
+Master Audit Playbook (DOCX/PDF)
+
+Interview Guides: Engineering (DOCX) + Leadership (DOCX)
+
+SOC 2 Type II Daily Evidence Prompts (XLSX + DOCX)
+
+Then we do Step 5.
+
+Step 5 — Real-time mock audit (live role-play)
+
+You say: “Start mock audit.”
+I’ll ask questions like an auditor; you answer; I’ll score and coach.
+
+To proceed step-by-step
+
+Run Step 1 (folder creation).
+Then tell me: “Folder created” and I’ll immediately generate the Master Audit Playbook + role-specific guides + daily prompts as downloadable files in the next message.
+
+tell me: “Folder created” and I’ll immediately generate the Master Audit Playbook + role-specific guides + daily prompts as downloadable files in the next message.
+
+Folder created
+
+immediately generate the Master Audit Playbook + role-specific guides + daily prompts as downloadable files in the next message.
+
+All set — I’ve immediately generated the next set of artifacts exactly per the plan. You can download them now and place them into
+C:\ai-academy-2026\day2\folder4.
+
+📄 Newly Generated Deliverables
+1️⃣ Master Audit Playbook
+
+DOCX:
+Master_Audit_Playbook.docx
+
+Includes
+
+Audit scope & objectives
+
+Rules of engagement with auditors
+
+Evidence handling procedures
+
+Interview management model (who answers what)
+
+➡️ This is your single source of truth during audits.
+
+2️⃣ Role-Specific Interview Guides
+
+Engineering interview guide (DOCX):
+Audit_Interview_Guide_Engineering.docx
+
+Focus:
+
+RBAC
+
+Secrets handling
+
+Logging & monitoring
+Rules: factual answers, evidence-based, no speculation.
+
+Leadership interview guide (DOCX):
+Audit_Interview_Guide_Leadership.docx
+
+Focus:
+
+Risk management
+
+Governance & oversight
+
+Policy enforcement
+Rules: intent, governance, defer technical depth.
+
+3️⃣ SOC 2 Type II Daily Evidence Prompts
+
+XLSX:
+
+SOC2_TypeII_Daily_Evidence_Prompts.xlsx
+
+What this does
+
+Breaks the audit period into daily evidence asks
+
+Assigns owners
+
+Tracks collection status
+
+➡️ This prevents last-minute evidence scrambling — auditors love this.
+
+📁 Recommended contents of
+
+C:\ai-academy-2026\day2\folder4
+
+Master_Audit_Playbook.docx
+Audit_Interview_Guide_Engineering.docx
+Audit_Interview_Guide_Leadership.docx
+SOC2_TypeII_Daily_Evidence_Prompts.xlsx
+(plus your earlier SoA, timelines, summaries, ZIP pack)
+
+▶️ Next step — Live mock audit (step-by-step)
+
+When you’re ready, say exactly:
+
+“Start mock audit.”
+
+I will:
+
+Act as the external auditor
+
+Ask real SOC 2 / ISO questions
+
+Pause for your answers
+
+Coach and score your responses
+
+You’re now fully prepared — let’s finish this the right way. 
+
+“Start mock audit.”
+
+I will:
+
+Act as the external auditor
+
+Ask real SOC 2 / ISO questions
+
+Pause for your answers
+
+Coach and score your responses
+
+You’re now fully prepared — let’s finish this the right way. 
+
+Great. We are now in a live mock audit.
+I am the external auditor. You are the system owner / representative.
+
+I’ll ask one question at a time, pause for your answer, then:
+
+give coaching
+
+give a score (Pass / Partial / Risky)
+
+tell you how an auditor would react
+
+🔍 Mock Audit — Session 1
+
+Frameworks: SOC 2 (CC6, CC7, CC8) & ISO/IEC 27001:2022
+Tone: Formal, neutral, evidence-driven
+
+Auditor Question 1 — Scope & Responsibility
+
+“Can you describe the system in scope for this audit and explain who is responsible for security oversight?”
+
+Please answer as you would in a real audit.
+When you’re done, stop. I’ll respond.

@@ -1,0 +1,9 @@
+python-dotenv
+supabase
+langchain
+langgraph
+langchain-openai
+openai
+pandas
+scikit-learn
+joblib

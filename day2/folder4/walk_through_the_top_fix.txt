@@ -1,0 +1,527 @@
+I can also walk through the top fixes in priority order or start implementing them. and create a foelder where to have the soft after top fixes and implementation , the forder tobe in C:\ai-academy-2026\fixdashboard
+
+Ran New-Item -ItemType Directory -Path "C:\ai-academy-2026\fixdashboard" for 9s
+
+
+Thanks for pushing this forward — I’m happy to walk through the top fixes and get the implementation staged. The folder is created at C:\ai-academy-2026\fixdashboard.
+
+Priority fixes (recommended order)
+
+Lock down unauthenticated service‑role API routes.
+Remove client‑supplied IDs (enforce ownership from session).
+Fix stored XSS in comments rendering.
+Fail closed when CRON_SECRET is missing.
+Move service‑role client to a server‑only module.
+If you want me to start implementing, tell me whether to:
+
+Apply fixes directly in C:\ai-academy-2026\ai-academy-dashboard, then copy to C:\ai-academy-2026\fixdashboard
+Create a full working copy inside C:\ai-academy-2026\fixdashboard and patch there only
+Pick 1 or 2 and I’ll proceed.
+
+
+consider this is a plan :Priority fixes (recommended order)
+
+Lock down unauthenticated service‑role API routes.
+Remove client‑supplied IDs (enforce ownership from session).
+Fix stored XSS in comments rendering.
+Fail closed when CRON_SECRET is missing.
+Move service‑role client to a server‑only module.
+If you want me to start implementing, tell me whether to:
+
+Apply fixes directly in C:\ai-academy-2026\ai-academy-dashboard, then copy to C:\ai-academy-2026\fixdashboard
+Create a full working copy inside C:\ai-academy-2026\fixdashboard and patch there only please implemente the plan stepby step
+
+Ran robocopy "C:\ai-academy-2026\ai-academy-dashboard" "C:\ai-academy-2026\fixdashboard" /MIR /XD node_modules .next .git .vscode logs /XF "*.log" for 13m 0s
+
+
+Ran Get-Content -Path "C:\ai-academy-2026\fixdashboard\supabase\migrations\20260130120000_add_peer_reviews_and_comments.sql" -Raw for 2s
+
+
+Ran @' import { NextRequest, NextResponse } from 'next/server'; import { createServiceSupabaseClient } from '@/lib/supabase'; import { createServerSupabaseClient } from '@/lib/supabase-server'; import { sendEmail } from '@/lib/email'; async function getAuthenticatedParticipant(request: NextRequest) { const supabase = await createServerSupabaseClient(); const { data: { user }, error } = await supabase.auth.getUser(); if (error || !user) { return { ok: false, response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) } as const; } const serviceSupabase = createServiceSupabaseClient(); const { data: participant } = await serviceSupabase .from('participants') .select('id, is_admin, email') .or(`auth_user_id.eq.${user.id},email.eq.${user.email}`) .single(); if (!participant) { return { ok: false, response: NextResponse.json({ error: 'Participant not found' }, { status: 403 }) } as const; } return { ok: true, user, participant, serviceSupabase, } as const; } // GET - Fetch comments for a submission export async function GET(request: NextRequest) { try { const auth = await getAuthenticatedParticipant(request); if (!auth.ok) return auth.response; const searchParams = request.nextUrl.searchParams; const submissionId = searchParams.get('submission_id'); if (!submissionId) { return NextResponse.json( { error: 'submission_id is required' }, { status: 400 } ); } const supabase = await createServerSupabaseClient(); // Fetch all comments for the submission const { data: comments, error } = await supabase .from('comments') .select(` *, author:participants!author_id(id, name, github_username, avatar_url, role) `) .eq('submission_id', submissionId) .order('created_at', { ascending: true }); if (error) { console.error('Comments fetch error:', error); return NextResponse.json( { error: 'Failed to fetch comments' }, { status: 500 } ); } // Build threaded structure const commentMap = new Map(); const rootComments: typeof comments = []; // First pass: create map comments?.forEach((comment) => { commentMap.set(comment.id, { ...comment, replies: [] }); }); // Second pass: build tree comments?.forEach((comment) => { const mappedComment = commentMap.get(comment.id); if (comment.parent_id) { const parent = commentMap.get(comment.parent_id); if (parent) { parent.replies.push(mappedComment); } } else { rootComments.push(mappedComment); } }); return NextResponse.json({ comments: rootComments, total_count: comments?.length ?? 0, }); } catch (error) { console.error('Comments error:', error); return NextResponse.json( { error: 'Internal server error' }, { status: 500 } ); } } // POST - Create a new comment export async function POST(request: NextRequest) { try { const auth = await getAuthenticatedParticipant(request); if (!auth.ok) return auth.response; const body = await request.json(); const { submission_id, content, parent_id } = body; if (!submission_id || !content) { return NextResponse.json( { error: 'submission_id and content are required' }, { status: 400 } ); } if (content.trim().length === 0) { return NextResponse.json( { error: 'Comment content cannot be empty' }, { status: 400 } ); } if (content.length > 2000) { return NextResponse.json( { error: 'Comment content too long (max 2000 characters)' }, { status: 400 } ); } const supabase = auth.serviceSupabase; // Create the comment const { data: comment, error } = await supabase .from('comments') .insert({ submission_id, author_id: auth.participant.id, parent_id: parent_id || null, content: content.trim(), is_edited: false, }) .select(` *, author:participants!author_id(id, name, github_username, avatar_url, role) `) .single(); if (error) { console.error('Create comment error:', error); return NextResponse.json( { error: 'Failed to create comment' }, { status: 500 } ); } // Extract @mentions const mentionPattern = /@(\w+)/g; const mentions = [...content.matchAll(mentionPattern)].map((m) => m[1]); // Get author name for notifications const { data: author } = await supabase .from('participants') .select('name') .eq('id', auth.participant.id) .single(); // Notify mentioned users if (mentions.length > 0) { const { data: mentionedUsers } = await supabase .from('participants') .select('email, name, github_username') .in('github_username', mentions); if (mentionedUsers) { for (const user of mentionedUsers) { if (user.email) { const emailContent = getMentionNotificationEmail({ mentionedName: user.name, authorName: author?.name || 'Someone', commentPreview: content.slice(0, 100), submissionId: submission_id, }); sendEmail({ to: user.email, subject: emailContent.subject, html: emailContent.html, }).catch((err) => console.error('Failed to send mention email:', err)); } } } } // If this is a reply, notify the parent comment author if (parent_id) { const { data: parentComment } = await supabase .from('comments') .select('author_id') .eq('id', parent_id) .single(); if (parentComment && parentComment.author_id !== auth.participant.id) { const { data: parentAuthor } = await supabase .from('participants') .select('email, name') .eq('id', parentComment.author_id) .single(); if (parentAuthor?.email) { const emailContent = getReplyNotificationEmail({ recipientName: parentAuthor.name, authorName: author?.name || 'Someone', commentPreview: content.slice(0, 100), submissionId: submission_id, }); sendEmail({ to: parentAuthor.email, subject: emailContent.subject, html: emailContent.html, }).catch((err) => console.error('Failed to send reply email:', err)); } } } // Log activity await supabase.from('activity_log').insert({ participant_id: auth.participant.id, action: 'comment', details: { submission_id, comment_id: comment.id, is_reply: !!parent_id, }, }); return NextResponse.json({ success: true, comment, }); } catch (error) { console.error('Comment error:', error); return NextResponse.json( { error: 'Internal server error' }, { status: 500 } ); } } // PATCH - Update a comment export async function PATCH(request: NextRequest) { try { const auth = await getAuthenticatedParticipant(request); if (!auth.ok) return auth.response; const body = await request.json(); const { comment_id, content } = body; if (!comment_id || !content) { return NextResponse.json( { error: 'comment_id and content are required' }, { status: 400 } ); } const supabase = auth.serviceSupabase; // Verify ownership const { data: existing } = await supabase .from('comments') .select('author_id') .eq('id', comment_id) .single(); if (!existing || existing.author_id !== auth.participant.id) { return NextResponse.json( { error: 'Not authorized to edit this comment' }, { status: 403 } ); } // Update the comment const { data: comment, error } = await supabase .from('comments') .update({ content: content.trim(), updated_at: new Date().toISOString(), is_edited: true, }) .eq('id', comment_id) .select(` *, author:participants!author_id(id, name, github_username, avatar_url, role) `) .single(); if (error) { console.error('Update comment error:', error); return NextResponse.json( { error: 'Failed to update comment' }, { status: 500 } ); } return NextResponse.json({ success: true, comment, }); } catch (error) { console.error('Comment error:', error); return NextResponse.json( { error: 'Internal server error' }, { status: 500 } ); } } // DELETE - Delete a comment export async function DELETE(request: NextRequest) { try { const auth = await getAuthenticatedParticipant(request); if (!auth.ok) return auth.response; const searchParams = request.nextUrl.searchParams; const commentId = searchParams.get('comment_id'); if (!commentId) { return NextResponse.json( { error: 'comment_id is required' }, { status: 400 } ); } const supabase = auth.serviceSupabase; // Verify ownership const { data: existing } = await supabase .from('comments') .select('author_id') .eq('id', commentId) .single(); if (!existing || existing.author_id !== auth.participant.id) { return NextResponse.json( { error: 'Not authorized to delete this comment' }, { status: 403 } ); } // Delete the comment (cascades to replies) const { error } = await supabase .from('comments') .delete() .eq('id', commentId); if (error) { console.error('Delete comment error:', error); return NextResponse.json( { error: 'Failed to delete comment' }, { status: 500 } ); } return NextResponse.json({ success: true }); } catch (error) { console.error('Comment error:', error); return NextResponse.json( { error: 'Internal server error' }, { status: 500 } ); } } // Email templates function getMentionNotificationEmail(params: { mentionedName: string; authorName: string; commentPreview: string; submissionId: string; }) { return { subject: `${params.authorName} mentioned you in a comment`, html: ` <div style="font-family: system-ui, sans-serif; max-width: 600px; margin: 0 auto;"> <h2 style="color: #0062FF;">AI Academy Dashboard</h2> <p>Hi ${params.mentionedName},</p> <p><strong>${params.authorName}</strong> mentioned you in a comment:</p> <blockquote style="border-left: 3px solid #0062FF; padding-left: 16px; margin: 16px 0; color: #666;"> "${params.commentPreview}${params.commentPreview.length >= 100 ? '...' : ''}" </blockquote> <p style="margin-top: 24px;"> <a href="${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/admin" style="background: #0062FF; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px;"> View comment </a> </p> </div> `, }; } function getReplyNotificationEmail(params: { recipientName: string; authorName: string; commentPreview: string; submissionId: string; }) { return { subject: `${params.authorName} replied to your comment`, html: ` <div style="font-family: system-ui, sans-serif; max-width: 600px; margin: 0 auto;"> <h2 style="color: #0062FF;">AI Academy Dashboard</h2> <p>Hi ${params.recipientName},</p> <p><strong>${params.authorName}</strong> replied to your comment:</p> <blockquote style="border-left: 3px solid #0062FF; padding-left: 16px; margin: 16px 0; color: #666;"> "${params.commentPreview}${params.commentPreview.length >= 100 ? '...' : ''}" </blockquote> <p style="margin-top: 24px;"> <a href="${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/admin" style="background: #0062FF; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px;"> View discussion </a> </p> </div> `, }; } '@ | Set-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\api\comments\route.ts" -Encoding UTF8 for 59s
+
+
+please implement the plan step by step :Priority fixes (recommended order)
+
+Lock down unauthenticated service‑role API routes.
+Remove client‑supplied IDs (enforce ownership from session).
+Fix stored XSS in comments rendering.
+Fail closed when CRON_SECRET is missing.
+Move service‑role client to a server‑only module.
+If you want me to start implementing, tell me whether to:
+
+Apply fixes directly in C:\ai-academy-2026\ai-academy everithing will  Create a full working copy inside C:\ai-academy-2026\fixdashboard and patch there only
+
+Ran Get-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\api\comments\route.ts" -Raw for 2s
+
+
+Ran Get-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\peer-reviews\page.tsx" -Raw for 3s
+
+
+Ran Get-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\api\peer-review\route.ts" -Raw for 1s
+
+
+Ran @' import { NextRequest, NextResponse } from 'next/server'; import { createServiceSupabaseClient } from '@/lib/supabase'; import { createServerSupabaseClient } from '@/lib/supabase-server'; import { sendEmail, getAchievementNotificationEmail } from '@/lib/email'; import { ACHIEVEMENT_ICONS } from '@/lib/types'; const BONUS_POINTS_PER_REVIEW = 2; async function getAuthenticatedParticipant(request: NextRequest) { const supabase = await createServerSupabaseClient(); const { data: { user }, error } = await supabase.auth.getUser(); if (error || !user) { return { ok: false, response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) } as const; } const serviceSupabase = createServiceSupabaseClient(); const { data: participant } = await serviceSupabase .from('participants') .select('id, is_admin, email') .or(`auth_user_id.eq.${user.id},email.eq.${user.email}`) .single(); if (!participant) { return { ok: false, response: NextResponse.json({ error: 'Participant not found' }, { status: 403 }) } as const; } return { ok: true, user, participant, serviceSupabase, } as const; } // GET - Fetch peer reviews for a participant export async function GET(request: NextRequest) { try { const auth = await getAuthenticatedParticipant(request); if (!auth.ok) return auth.response; const searchParams = request.nextUrl.searchParams; const reviewerId = searchParams.get('reviewer_id'); const submissionId = searchParams.get('submission_id'); const status = searchParams.get('status'); const supabase = auth.serviceSupabase; let query = supabase .from('peer_reviews') .select(` *, submissions( id, commit_message, readme_content, commit_url, participants(name, github_username, avatar_url, role, team), assignments(title, day, type) ) `) .order('assigned_at', { ascending: false }); if (auth.participant.is_admin) { if (reviewerId) { query = query.eq('reviewer_id', reviewerId); } } else { // Non-admins can only see their own assigned reviews query = query.eq('reviewer_id', auth.participant.id); } if (submissionId) { query = query.eq('submission_id', submissionId); } if (status) { query = query.eq('status', status); } const { data, error } = await query; if (error) { console.error('Peer review fetch error:', error); return NextResponse.json( { error: 'Failed to fetch peer reviews' }, { status: 500 } ); } return NextResponse.json({ peer_reviews: data }); } catch (error) { console.error('Peer review error:', error); return NextResponse.json( { error: 'Internal server error' }, { status: 500 } ); } } // POST - Submit a peer review or assign new peer reviews export async function POST(request: NextRequest) { try { const auth = await getAuthenticatedParticipant(request); if (!auth.ok) return auth.response; const body = await request.json(); const { action } = body; if (action === 'assign') { // Only admins can assign peer reviews if (!auth.participant.is_admin) { return NextResponse.json( { error: 'Admin access required' }, { status: 403 } ); } return handleAssignReviews(auth.serviceSupabase, body); } else if (action === 'submit') { return handleSubmitReview(auth.serviceSupabase, auth.participant.id, auth.participant.is_admin, body); } else if (action === 'skip') { return handleSkipReview(auth.serviceSupabase, auth.participant.id, auth.participant.is_admin, body); } return NextResponse.json( { error: 'Invalid action. Use "assign", "submit", or "skip"' }, { status: 400 } ); } catch (error) { console.error('Peer review error:', error); return NextResponse.json( { error: 'Internal server error' }, { status: 500 } ); } } // Assign peer reviews for a submission async function handleAssignReviews( supabase: ReturnType<typeof createServiceSupabaseClient>, body: { submission_id: string; count?: number; } ) { const { submission_id, count = 2 } = body; if (!submission_id) { return NextResponse.json( { error: 'submission_id is required' }, { status: 400 } ); } // Get the submission to find the participant const { data: submission, error: subError } = await supabase .from('submissions') .select('participant_id') .eq('id', submission_id) .single(); if (subError || !submission) { return NextResponse.json( { error: 'Submission not found' }, { status: 404 } ); } // Get all participants except the submission author const { data: participants, error: partError } = await supabase .from('participants') .select('id') .neq('id', submission.participant_id); if (partError || !participants || participants.length === 0) { return NextResponse.json( { error: 'No available reviewers' }, { status: 400 } ); } // Check who already has this submission assigned const { data: existingReviews } = await supabase .from('peer_reviews') .select('reviewer_id') .eq('submission_id', submission_id); const existingReviewerIds = new Set( existingReviews?.map((r) => r.reviewer_id) ?? [] ); // Filter out existing reviewers const availableReviewers = participants.filter( (p) => !existingReviewerIds.has(p.id) ); if (availableReviewers.length === 0) { return NextResponse.json( { error: 'All participants already assigned this review' }, { status: 400 } ); } // Randomly select reviewers const shuffled = availableReviewers.sort(() => Math.random() - 0.5); const selectedReviewers = shuffled.slice(0, Math.min(count, shuffled.length)); // Create peer review assignments const newReviews = selectedReviewers.map((reviewer) => ({ submission_id, reviewer_id: reviewer.id, is_anonymous: true, status: 'pending', bonus_points_earned: 0, })); const { data: created, error: createError } = await supabase .from('peer_reviews') .insert(newReviews) .select(); if (createError) { console.error('Failed to assign peer reviews:', createError); return NextResponse.json( { error: 'Failed to assign peer reviews' }, { status: 500 } ); } return NextResponse.json({ success: true, assigned: created?.length ?? 0, peer_reviews: created, }); } // Submit a peer review async function handleSubmitReview( supabase: ReturnType<typeof createServiceSupabaseClient>, participantId: string, isAdmin: boolean, body: { peer_review_id: string; rating: number; feedback?: string; } ) { const { peer_review_id, rating, feedback } = body; if (!peer_review_id || !rating) { return NextResponse.json( { error: 'peer_review_id and rating are required' }, { status: 400 } ); } if (rating < 1 || rating > 5) { return NextResponse.json( { error: 'Rating must be between 1 and 5' }, { status: 400 } ); } // Update the peer review const { data: peerReview, error } = await supabase .from('peer_reviews') .update({ rating, feedback: feedback || null, status: 'completed', completed_at: new Date().toISOString(), bonus_points_earned: BONUS_POINTS_PER_REVIEW, }) .eq('id', peer_review_id) .eq('status', 'pending') .eq(isAdmin ? 'id' : 'reviewer_id', isAdmin ? peer_review_id : participantId) .select('reviewer_id, submission_id') .single(); if (error) { console.error('Submit peer review error:', error); return NextResponse.json( { error: 'Failed to submit peer review' }, { status: 500 } ); } if (!peerReview || (!isAdmin && peerReview.reviewer_id !== participantId)) { return NextResponse.json( { error: 'Not authorized to submit this review' }, { status: 403 } ); } // Update the reviewer's bonus points in leaderboard await supabase.rpc('increment_bonus_points', { p_participant_id: peerReview.reviewer_id, p_points: BONUS_POINTS_PER_REVIEW, }); // Log activity await supabase.from('activity_log').insert({ participant_id: peerReview.reviewer_id, action: 'peer_review', details: { peer_review_id, rating, bonus_points: BONUS_POINTS_PER_REVIEW, }, }); // Check for peer_reviewer achievement (complete 5 reviews) const { count } = await supabase .from('peer_reviews') .select('*', { count: 'exact', head: true }) .eq('reviewer_id', peerReview.reviewer_id) .eq('status', 'completed'); if (count && count >= 5) { await checkAndAwardAchievement(supabase, peerReview.reviewer_id, 'team_player'); } return NextResponse.json({ success: true, bonus_points_earned: BONUS_POINTS_PER_REVIEW, }); } // Skip a peer review (no bonus points) async function handleSkipReview( supabase: ReturnType<typeof createServiceSupabaseClient>, participantId: string, isAdmin: boolean, body: { peer_review_id: string } ) { const { peer_review_id } = body; if (!peer_review_id) { return NextResponse.json( { error: 'peer_review_id is required' }, { status: 400 } ); } const { error } = await supabase .from('peer_reviews') .update({ status: 'skipped', completed_at: new Date().toISOString(), }) .eq('id', peer_review_id) .eq('status', 'pending') .eq(isAdmin ? 'id' : 'reviewer_id', isAdmin ? peer_review_id : participantId); if (error) { console.error('Skip peer review error:', error); return NextResponse.json( { error: 'Failed to skip peer review' }, { status: 500 } ); } return NextResponse.json({ success: true }); } // Helper to check and award achievement async function checkAndAwardAchievement( // eslint-disable-next-line @typescript-eslint/no-explicit-any supabase: any, participantId: string, achievementCode: string ) { const { data: achievement } = await supabase .from('achievements') .select('id, name, description, points_bonus') .eq('code', achievementCode) .single(); if (!achievement) return; const { data: existing } = await supabase .from('participant_achievements') .select('id') .eq('participant_id', participantId) .eq('achievement_id', achievement.id) .single(); if (existing) return; await supabase.from('participant_achievements').insert({ participant_id: participantId, achievement_id: achievement.id, }); await supabase.from('activity_log').insert({ participant_id: participantId, action: 'achievement', details: { achievement_code: achievementCode }, }); // Get participant email for notification const { data: participant } = await supabase .from('participants') .select('name, email') .eq('id', participantId) .single(); if (participant?.email) { const achievementEmail = getAchievementNotificationEmail({ participantName: participant.name, achievementName: achievement.name, achievementDescription: achievement.description || undefined, achievementIcon: ACHIEVEMENT_ICONS[achievementCode] || '🏆', bonusPoints: achievement.points_bonus, }); sendEmail({ to: participant.email, subject: achievementEmail.subject, html: achievementEmail.html, }).catch((err) => console.error('Failed to send achievement email:', err)); } } '@ | Set-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\api\peer-review\route.ts" -Encoding UTF8 for 36s
+
+
+Ran @' import { NextRequest, NextResponse } from 'next/server'; import { createServiceSupabaseClient } from '@/lib/supabase'; import { createServerSupabaseClient } from '@/lib/supabase-server'; import { z } from 'zod'; // Validation schema for tutor session const tutorSessionSchema = z.object({ participant_id: z.string().uuid(), day_number: z.number().int().min(1).max(25), role_context: z.string().optional().nullable(), message_count: z.number().int().min(0).optional(), question_count: z.number().int().min(0).optional(), session_duration_minutes: z.number().int().min(0).optional(), depth_score: z.number().int().min(1).max(5).optional(), iteration_count: z.number().int().min(0).optional(), topic: z.string().optional(), insights_captured: z.array(z.string()).optional(), tutor_model: z.string().optional(), }); // Validation schema for role expo interaction const roleExpoInteractionSchema = z.object({ participant_id: z.string().uuid(), role_code: z.enum(['AI-PM', 'FDE', 'AI-SE', 'AI-DA', 'AI-DS', 'AI-SEC', 'AI-FE']), interaction_type: z.enum(['mini_challenge', 'ai_tutor', 'reflection']), notes: z.string().optional(), }); async function getAuthenticatedParticipant(request: NextRequest) { const supabase = await createServerSupabaseClient(); const { data: { user }, error } = await supabase.auth.getUser(); if (error || !user) { return { ok: false, response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) } as const; } const serviceSupabase = createServiceSupabaseClient(); const { data: participant } = await serviceSupabase .from('participants') .select('id, is_admin, email') .or(`auth_user_id.eq.${user.id},email.eq.${user.email}`) .single(); if (!participant) { return { ok: false, response: NextResponse.json({ error: 'Participant not found' }, { status: 403 }) } as const; } return { ok: true, user, participant, serviceSupabase, } as const; } /** * POST /api/tutor-session * Log an AI Tutor session for a participant */ export async function POST(request: NextRequest) { try { const auth = await getAuthenticatedParticipant(request); if (!auth.ok) return auth.response; const body = await request.json(); const { type = 'session', ...data } = body; const supabase = auth.serviceSupabase; // Enforce ownership unless admin if (!auth.participant.is_admin) { data.participant_id = auth.participant.id; } // Handle different types of tracking if (type === 'role_expo') { // Track Role Expo interaction (Day 4) const validation = roleExpoInteractionSchema.safeParse(data); if (!validation.success) { return NextResponse.json( { error: 'Validation failed', details: validation.error.flatten() }, { status: 400 } ); } const { data: interaction, error } = await supabase .from('role_expo_interactions') .upsert({ participant_id: validation.data.participant_id, role_code: validation.data.role_code, interaction_type: validation.data.interaction_type, notes: validation.data.notes || null, completed_at: new Date().toISOString(), }, { onConflict: 'participant_id,role_code,interaction_type', }) .select() .single(); if (error) { console.error('Failed to log role expo interaction:', error); return NextResponse.json( { error: 'Failed to log interaction' }, { status: 500 } ); } // Check how many roles this participant has now explored const { data: roleCount } = await supabase .from('role_expo_interactions') .select('role_code') .eq('participant_id', validation.data.participant_id); const uniqueRoles = new Set(roleCount?.map(r => r.role_code) || []); return NextResponse.json({ success: true, interaction, roles_explored: uniqueRoles.size, all_roles_complete: uniqueRoles.size >= 8, }); } else { // Track regular tutor session const validation = tutorSessionSchema.safeParse(data); if (!validation.success) { return NextResponse.json( { error: 'Validation failed', details: validation.error.flatten() }, { status: 400 } ); } const { data: session, error } = await supabase .from('tutor_sessions') .upsert({ participant_id: validation.data.participant_id, session_date: new Date().toISOString().split('T')[0], day_number: validation.data.day_number, role_context: validation.data.role_context || null, message_count: validation.data.message_count || 0, question_count: validation.data.question_count || 0, session_duration_minutes: validation.data.session_duration_minutes, depth_score: validation.data.depth_score, iteration_count: validation.data.iteration_count || 0, topic: validation.data.topic, insights_captured: validation.data.insights_captured || [], tutor_model: validation.data.tutor_model, updated_at: new Date().toISOString(), }, { onConflict: 'participant_id,session_date,day_number,role_context', }) .select() .single(); if (error) { console.error('Failed to log tutor session:', error); return NextResponse.json( { error: 'Failed to log session' }, { status: 500 } ); } return NextResponse.json({ success: true, session, }); } } catch (error) { console.error('Tutor session error:', error); return NextResponse.json( { error: 'Internal server error' }, { status: 500 } ); } } /** * GET /api/tutor-session?participant_id=xxx * Get tutor session history for a participant */ export async function GET(request: NextRequest) { try { const auth = await getAuthenticatedParticipant(request); if (!auth.ok) return auth.response; const { searchParams } = new URL(request.url); const participantId = searchParams.get('participant_id'); const dayNumber = searchParams.get('day'); const effectiveParticipantId = auth.participant.is_admin && participantId ? participantId : auth.participant.id; if (!effectiveParticipantId) { return NextResponse.json( { error: 'participant_id is required' }, { status: 400 } ); } const supabase = auth.serviceSupabase; // Build query let query = supabase .from('tutor_sessions') .select('*') .eq('participant_id', effectiveParticipantId) .order('session_date', { ascending: false }); if (dayNumber) { query = query.eq('day_number', parseInt(dayNumber)); } const { data: sessions, error } = await query; if (error) { console.error('Failed to fetch tutor sessions:', error); return NextResponse.json( { error: 'Failed to fetch sessions' }, { status: 500 } ); } // Also get role expo interactions const { data: roleInteractions } = await supabase .from('role_expo_interactions') .select('*') .eq('participant_id', effectiveParticipantId) .order('completed_at', { ascending: false }); // Calculate summary stats const totalSessions = sessions?.length || 0; const totalMessages = sessions?.reduce((sum, s) => sum + (s.message_count || 0), 0) || 0; const totalQuestions = sessions?.reduce((sum, s) => sum + (s.question_count || 0), 0) || 0; const avgDepthScore = sessions?.length ? sessions.reduce((sum, s) => sum + (s.depth_score || 0), 0) / sessions.filter(s => s.depth_score).length : 0; return NextResponse.json({ sessions, role_interactions: roleInteractions || [], summary: { total_sessions: totalSessions, total_messages: totalMessages, total_questions: totalQuestions, avg_depth_score: avgDepthScore.toFixed(2), roles_explored: new Set(roleInteractions?.map(r => r.role_code) || []).size, }, }); } catch (error) { console.error('Fetch tutor sessions error:', error); return NextResponse.json( { error: 'Internal server error' }, { status: 500 } ); } } '@ | Set-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\api\tutor-session\route.ts" -Encoding UTF8 for 1m 51s
+
+
+Ran @' import { NextRequest, NextResponse } from 'next/server'; import { createServiceSupabaseClient } from '@/lib/supabase'; import { createServerSupabaseClient } from '@/lib/supabase-server'; import { sendEmail, getIntelDropNotificationEmail } from '@/lib/email'; export const dynamic = 'force-dynamic'; export const maxDuration = 60; function getSupabaseAdmin() { return createServiceSupabaseClient(); } async function requireAdmin(request: NextRequest) { const supabase = await createServerSupabaseClient(); const { data: { user }, error } = await supabase.auth.getUser(); if (error || !user) { return { ok: false, response: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) } as const; } const adminSupabase = getSupabaseAdmin(); const { data: participant } = await adminSupabase .from('participants') .select('id, is_admin') .or(`auth_user_id.eq.${user.id},email.eq.${user.email}`) .single(); if (!participant?.is_admin) { return { ok: false, response: NextResponse.json({ error: 'Admin access required' }, { status: 403 }) } as const; } return { ok: true } as const; } interface IntelDrop { id: string; title: string; content: string; classification: 'INFO' | 'ALERT' | 'URGENT' | 'CLASSIFIED'; day: number; } interface Participant { id: string; name: string; email: string; email_notifications: boolean; } export async function POST(request: NextRequest) { try { const auth = await requireAdmin(request); if (!auth.ok) return auth.response; const { intelDropId } = await request.json(); if (!intelDropId) { return NextResponse.json({ error: 'Intel Drop ID is required' }, { status: 400 }); } const supabase = getSupabaseAdmin(); // Fetch the Intel Drop const { data: intelDrop, error: intelError } = await supabase .from('intel_drops') .select('id, title, content, classification, day') .eq('id', intelDropId) .single(); if (intelError || !intelDrop) { return NextResponse.json({ error: 'Intel Drop not found' }, { status: 404 }); } const intel = intelDrop as IntelDrop; // Get all participants who have email notifications enabled const { data: participants, error: participantsError } = await supabase .from('participants') .select('id, name, email, email_notifications') .eq('email_notifications', true) .not('email', 'is', null); if (participantsError) { console.error('Error fetching participants:', participantsError); return NextResponse.json({ error: 'Failed to fetch participants' }, { status: 500 }); } const results = { total: participants?.length ?? 0, sent: 0, failed: 0, errors: [] as string[], }; // Send email to each participant for (const participant of (participants as Participant[]) || []) { if (!participant.email) continue; try { const emailContent = getIntelDropNotificationEmail({ participantName: participant.name, intelTitle: intel.title, intelClassification: intel.classification, intelPreview: intel.content.substring(0, 150) + (intel.content.length > 150 ? '...' : ''), }); const result = await sendEmail({ to: participant.email, subject: emailContent.subject, html: emailContent.html, }); if (result.success) { results.sent++; } else { results.failed++; results.errors.push(`${participant.email}: ${result.error}`); } } catch (err) { results.failed++; results.errors.push(`${participant.email}: ${err instanceof Error ? err.message : 'Unknown error'}`); } } console.log(`Intel notification sent: ${results.sent}/${results.total} successful`); return NextResponse.json({ success: true, results, }); } catch (error) { console.error('Intel notification error:', error); return NextResponse.json({ error: 'Internal server error' }, { status: 500 }); } } // GET endpoint to trigger notification for all unreleased intel drops that should be released export async function GET(request: NextRequest) { try { // Verify cron secret for security (fail closed if missing) const cronSecret = process.env.CRON_SECRET; if (!cronSecret) { return NextResponse.json({ error: 'Cron secret not configured' }, { status: 503 }); } const authHeader = request.headers.get('authorization'); if (authHeader !== `Bearer ${cronSecret}`) { return NextResponse.json({ error: 'Unauthorized' }, { status: 401 }); } const supabase = getSupabaseAdmin(); // Find intel drops that were just released and haven't had notifications sent // We'll use a metadata field to track if notification was sent const { data: recentlyReleased, error: fetchError } = await supabase .from('intel_drops') .select('id, title, classification, released_at, notification_sent') .eq('is_released', true) .eq('notification_sent', false) .not('released_at', 'is', null); if (fetchError) { console.error('Error fetching released intel:', fetchError); return NextResponse.json({ error: 'Failed to fetch intel drops' }, { status: 500 }); } if (!recentlyReleased || recentlyReleased.length === 0) { return NextResponse.json({ success: true, message: 'No new intel drops to notify about', processed: 0, }); } const results = []; for (const intel of recentlyReleased) { // Send notifications for this intel drop const response = await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/email/intel-notification`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ intelDropId: intel.id }), }); const result = await response.json(); // Mark as notification sent await supabase .from('intel_drops') .update({ notification_sent: true }) .eq('id', intel.id); results.push({ intelId: intel.id, title: intel.title, ...result, }); } return NextResponse.json({ success: true, processed: results.length, results, }); } catch (error) { console.error('Intel notification cron error:', error); return NextResponse.json({ error: 'Internal server error' }, { status: 500 }); } } '@ | Set-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\api\email\intel-notification\route.ts" -Encoding UTF8 for 9s
+
+
+Ran Get-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\register\page.tsx" -Raw for 1s
+
+
+Ran Get-Content -Path "C:\ai-academy-2026\fixdashboard\src\components\OnboardingWizard.tsx" -Raw for 5s
+
+
+Ran @' import { NextRequest, NextResponse } from 'next/server'; import { createServiceSupabaseClient } from '@/lib/supabase'; import { createServerSupabaseClient } from '@/lib/supabase-server'; import { registerSchema, validateInput, formatValidationErrors } from '@/lib/validation'; import { logger, logApiRequest } from '@/lib/logger'; export async function POST(request: NextRequest) { const startTime = Date.now(); const correlationId = request.headers.get('x-correlation-id') || undefined; try { const authSupabase = await createServerSupabaseClient(); const { data: { user }, error: authError } = await authSupabase.auth.getUser(); if (authError || !user) { logApiRequest('POST', '/api/register', 401, Date.now() - startTime, { correlationId }); return NextResponse.json( { error: 'Authentication required' }, { status: 401 } ); } const body = await request.json(); // Validate input with Zod const validation = validateInput(registerSchema, body); if (!validation.success) { logger.warn('Registration validation failed', { correlationId, errors: validation.errors, }); logApiRequest('POST', '/api/register', 400, Date.now() - startTime, { correlationId }); return NextResponse.json( { error: 'Validation failed', details: formatValidationErrors(validation.errors) }, { status: 400 } ); } const { github_username, name, nickname, role, team, stream, avatar_url } = validation.data; const supabase = createServiceSupabaseClient(); // Build duplicate check query - only check github if provided let duplicateQuery = supabase .from('participants') .select('id') .eq('email', user.email || ''); if (github_username) { duplicateQuery = supabase .from('participants') .select('id') .or(`github_username.eq.${github_username},email.eq.${user.email}`); } const { data: existing } = await duplicateQuery.single(); if (existing) { logger.info('Registration attempt with existing credentials', { correlationId, github_username, email: user.email, }); logApiRequest('POST', '/api/register', 409, Date.now() - startTime, { correlationId }); return NextResponse.json( { error: 'Email already registered' }, { status: 409 } ); } // Use provided avatar_url or fetch from GitHub if github_username provided let avatarUrl = avatar_url || null; if (!avatarUrl && github_username) { try { const ghResponse = await fetch(`https://api.github.com/users/${github_username}`); if (ghResponse.ok) { const ghData = await ghResponse.json(); avatarUrl = ghData.avatar_url; } } catch { // Ignore avatar fetch errors } } // Generate default avatar if none provided (using nickname initials) if (!avatarUrl) { // Use UI Avatars service for default avatar based on name const initials = name.split(' ').map(n => n[0]).join('').substring(0, 2); avatarUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(initials)}&background=random&size=200`; } // Build insert object // Role, team, stream are NULL during registration - users set them later from profile const insertData: Record<string, unknown> = { github_username: github_username || null, name, email: user.email || null, role: role || null, // NULL = not yet assigned team: team || null, // NULL = not yet joined a team stream: stream || null, // NULL = not yet selected avatar_url: avatarUrl, repo_url: github_username ? `https://github.com/${github_username}/ai-academy-2026` : null, status: 'approved', // Immediate access - no admin approval needed auth_user_id: user.id, }; // Add new fields if provided (they may fail if columns don't exist yet) if (nickname) insertData.nickname = nickname; // Insert participant const { data: participant, error } = await supabase .from('participants') .insert(insertData) .select() .single(); if (error) { logger.error('Registration failed', { correlationId, email: user.email }, error as Error); logApiRequest('POST', '/api/register', 500, Date.now() - startTime, { correlationId }); return NextResponse.json( { error: 'Registration failed' }, { status: 500 } ); } // Initialize leaderboard entry await supabase.from('leaderboard').insert({ participant_id: participant.id, total_points: 0, total_submissions: 0, on_time_submissions: 0, current_streak: 0, rank: null, }); // Initialize participant mastery await supabase.from('participant_mastery').insert({ participant_id: participant.id, mastery_level: 1, clearance: 'RECRUIT', days_completed: 0, artifacts_submitted: 0, ai_tutor_sessions: 0, peer_assists_given: 0, }); logger.info('New participant registered', { correlationId, participantId: participant.id, nickname, email: user.email, role: role || 'unassigned', team: team || 'unassigned', hasGitHub: !!github_username, }); logApiRequest('POST', '/api/register', 200, Date.now() - startTime, { correlationId }); return NextResponse.json({ success: true, participant_id: participant.id, }); } catch (error) { logger.error('Registration error', { correlationId }, error as Error); logApiRequest('POST', '/api/register', 500, Date.now() - startTime, { correlationId }); return NextResponse.json( { error: 'Internal server error' }, { status: 500 } ); } } '@ | Set-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\api\register\route.ts" -Encoding UTF8 for 3m 25s
+
+
+Edited file
+C:\ai-academy-2026\fixdashboard\src\components\SubmissionComments.tsx
++21
+-23
+
+    try {
+      const response = await fetch('/api/comments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          submission_id: submissionId,
+          author_id: currentUserId,
+          content: content.trim(),
+          parent_id: parentId || null,
+        }),
+      });
+      const response = await fetch('/api/comments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          submission_id: submissionId,
+          content: content.trim(),
+          parent_id: parentId || null,
+        }),
+      });
+
+    try {
+      const response = await fetch('/api/comments', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          comment_id: commentId,
+          author_id: currentUserId,
+          content: editContent.trim(),
+        }),
+      });
+      const response = await fetch('/api/comments', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          comment_id: commentId,
+          content: editContent.trim(),
+        }),
+      });
+
+    try {
+      const response = await fetch(
+        `/api/comments?comment_id=${commentId}&author_id=${currentUserId}`,
+        { method: 'DELETE' }
+      );
+      const response = await fetch(
+        `/api/comments?comment_id=${commentId}`,
+        { method: 'DELETE' }
+      );
+
+Edited file
+C:\ai-academy-2026\fixdashboard\src\components\OnboardingWizard.tsx
++8
+-9
+
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: formData.name,
+          nickname: formData.nickname,
+          email: formData.email || user?.email,
+        body: JSON.stringify({
+          name: formData.name,
+          nickname: formData.nickname,
+          email: formData.email || user?.email,
+          // Role, team, stream will use defaults (FDE, Alpha, Tech)
+          // User can change them later from their profile
+          avatar_url: getAvatarUrl(),
+          auth_user_id: user?.id,
+        }),
+      });
+          // User can change them later from their profile
+          avatar_url: getAvatarUrl(),
+        }),
+      });
+
+Edited file
+C:\ai-academy-2026\fixdashboard\src\components\SubmissionComments.tsx
++28
+-23
+
+} from '@/components/ui/dialog';
+import {
+  MessageSquare,
+  Send,
+  CornerDownRight,
+import {
+  MessageSquare,
+  Send,
+  CornerDownRight,
+  MoreHorizontal,
+  Loader2,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { formatDistanceToNow } from 'date-fns';
+import type { CommentWithAuthor, Participant } from '@/lib/types';
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { formatDistanceToNow } from 'date-fns';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeSanitize from 'rehype-sanitize';
+import type { CommentWithAuthor, Participant } from '@/lib/types';
+
+
+  const renderMarkdown = (content: string) => {
+    // Simple markdown rendering for bold, italic, code, and mentions
+    const html = content
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*(.+?)\*/g, '<em>$1</em>')
+      .replace(/`(.+?)`/g, '<code class="bg-muted px-1 py-0.5 rounded text-sm">$1</code>')
+      .replace(
+        /@(\w+)/g,
+        '<span class="text-[#0062FF] font-medium cursor-pointer hover:underline">@$1</span>'
+      )
+      .replace(/\n/g, '<br />');
+
+    return <span dangerouslySetInnerHTML={{ __html: html }} />;
+  };
+  const renderMarkdown = (content: string) => (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      rehypePlugins={[rehypeSanitize]}
+      components={{
+        p: ({ children }) => <p className="whitespace-pre-wrap">{children}</p>,
+        code: ({ children }) => (
+          <code className="bg-muted px-1 py-0.5 rounded text-sm">{children}</code>
+        ),
+        strong: ({ children }) => <strong>{children}</strong>,
+        em: ({ children }) => <em>{children}</em>,
+      }}
+    >
+      {content}
+    </ReactMarkdown>
+  );
+
+Edited file
+C:\ai-academy-2026\fixdashboard\package.json
++5
+-4
+
+    "next-themes": "^0.4.6",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-markdown": "^10.1.0",
+    "recharts": "^3.7.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-markdown": "^10.1.0",
+    "rehype-sanitize": "^6.0.0",
+    "recharts": "^3.7.0",
+    "rehype-highlight": "^7.0.2",
+Ran Get-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\api\cron\recognitions\route.ts" -Raw for 3s
+
+
+Edited file
+C:\ai-academy-2026\fixdashboard\src\app\api\cron\recognitions\route.ts
++12
+-8
+
+export async function GET(request: Request) {
+  try {
+    // Verify cron secret for security
+    const authHeader = request.headers.get('authorization');
+    const cronSecret = process.env.CRON_SECRET;
+
+    if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+  try {
+    // Verify cron secret for security (fail closed if missing)
+    const authHeader = request.headers.get('authorization');
+    const cronSecret = process.env.CRON_SECRET;
+
+    if (!cronSecret) {
+      return NextResponse.json({ error: 'Cron secret not configured' }, { status: 503 });
+    }
+
+    if (authHeader !== `Bearer ${cronSecret}`) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+Edited file
+C:\ai-academy-2026\fixdashboard\src\app\api\cron\deadline-reminders\route.ts
++12
+-8
+
+
+export async function GET(request: NextRequest) {
+  // Verify cron secret to prevent unauthorized access
+  const authHeader = request.headers.get('authorization');
+  const cronSecret = process.env.CRON_SECRET;
+
+  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+export async function GET(request: NextRequest) {
+  // Verify cron secret to prevent unauthorized access
+  const authHeader = request.headers.get('authorization');
+  const cronSecret = process.env.CRON_SECRET;
+
+  if (!cronSecret) {
+    return NextResponse.json({ error: 'Cron secret not configured' }, { status: 503 });
+  }
+
+  if (authHeader !== `Bearer ${cronSecret}`) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+Ran Get-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\api\cron\intel-release\route.ts" -Raw for 2s
+
+
+Edited file
+C:\ai-academy-2026\fixdashboard\src\app\api\cron\intel-release\route.ts
++12
+-9
+
+
+export async function GET(request: NextRequest) {
+  // Verify cron secret (Vercel cron jobs include this header)
+  const authHeader = request.headers.get('authorization');
+  const cronSecret = process.env.CRON_SECRET;
+
+  // Allow local development without secret
+  if (process.env.NODE_ENV === 'production' && cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+export async function GET(request: NextRequest) {
+  // Verify cron secret (Vercel cron jobs include this header)
+  const authHeader = request.headers.get('authorization');
+  const cronSecret = process.env.CRON_SECRET;
+
+  if (!cronSecret) {
+    return NextResponse.json({ error: 'Cron secret not configured' }, { status: 503 });
+  }
+
+  if (authHeader !== `Bearer ${cronSecret}`) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+Ran Get-Content -Path "C:\ai-academy-2026\fixdashboard\src\app\api\cron\mastery-update\route.ts" -Raw for 1s
+
+
+Edited file
+C:\ai-academy-2026\fixdashboard\src\app\api\cron\mastery-update\route.ts
++12
+-8
+
+export async function GET(request: Request) {
+  try {
+    // Verify cron secret for security
+    const authHeader = request.headers.get('authorization');
+    const cronSecret = process.env.CRON_SECRET;
+
+    if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+  try {
+    // Verify cron secret for security
+    const authHeader = request.headers.get('authorization');
+    const cronSecret = process.env.CRON_SECRET;
+
+    if (!cronSecret) {
+      return NextResponse.json({ error: 'Cron secret not configured' }, { status: 503 });
+    }
+
+    if (authHeader !== `Bearer ${cronSecret}`) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+Ran rg -n "createServiceSupabaseClient" C:\ai-academy-2026\fixdashboard\src -g"*" for 9s
+
+
+Ran @' import 'server-only'; import { createClient } from '@supabase/supabase-js'; // Service role client for webhooks and admin operations (server-only) export function createServiceSupabaseClient() { return createClient( process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_KEY! ); } '@ | Set-Content -Path "C:\ai-academy-2026\fixdashboard\src\lib\supabase-admin.ts" -Encoding UTF8 for 6m 50s
+
+
+Edited file
+C:\ai-academy-2026\fixdashboard\src\lib\supabase.ts
++3
+-12
+
+import { createClient } from '@supabase/supabase-js';
+import { createBrowserClient } from '@supabase/ssr';
+import { createBrowserClient } from '@supabase/ssr';
+
+
+// Service role client for webhooks and admin operations
+export function createServiceSupabaseClient() {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_KEY!
+  );
+}
+
+// Singleton browser client for hooks
+let browserClient: ReturnType<typeof createBrowserSupabaseClient> | null = null;
+// Singleton browser client for hooks
+let browserClient: ReturnType<typeof createBrowserSupabaseClient> | null = null;
+
+Ran @' import io from pathlib import Path files = [ r"C:\ai-academy-2026\fixdashboard\src\app\auth\callback\route.ts", r"C:\ai-academy-2026\fixdashboard\src\app\api\webhook\github\route.ts", r"C:\ai-academy-2026\fixdashboard\src\app\api\tutor-session\route.ts", r"C:\ai-academy-2026\fixdashboard\src\app\api\review\route.ts", r"C:\ai-academy-2026\fixdashboard\src\app\api\bulk-review\route.ts", r"C:\ai-academy-2026\fixdashboard\src\app\api\register\route.ts", r"C:\ai-academy-2026\fixdashboard\src\app\api\cron\deadline-reminders\route.ts", r"C:\ai-academy-2026\fixdashboard\src\app\api\comments\route.ts", r"C:\ai-academy-2026\fixdashboard\src\app\api\peer-review\route.ts", r"C:\ai-academy-2026\fixdashboard\src\app\api\account\delete\route.ts", r"C:\ai-academy-2026\fixdashboard\src\app\api\email\intel-notification\route.ts", ] for f in files: path = Path(f) text = path.read_text(encoding='utf-8') text = text.replace("from '@/lib/supabase';", "from '@/lib/supabase-admin';") path.write_text(text, encoding='utf-8') print('ok') '@ | python - for 10s
+
+
+Ran rg -n "createServiceSupabaseClient" C:\ai-academy-2026\fixdashboard\src -g"*" for 10s
+
+
+Edited file
+C:\ai-academy-2026\fixdashboard\src\app\api\cron\recognitions\route.ts
++5
+-8
+
+import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import { NextResponse } from 'next/server';
+import { createServiceSupabaseClient } from '@/lib/supabase-admin';
+
+
+function getSupabaseAdmin() {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_KEY!
+  );
+}
+function getSupabaseAdmin() {
+  return createServiceSupabaseClient();
+}
+
+Edited file
+C:\ai-academy-2026\fixdashboard\src\app\api\cron\intel-release\route.ts
++5
+-8
+
+import { NextRequest, NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import { NextRequest, NextResponse } from 'next/server';
+import { createServiceSupabaseClient } from '@/lib/supabase-admin';
+
+// Lazy initialization of Supabase admin client (bypasses RLS)
+function getSupabaseAdmin() {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_KEY!
+  );
+}
+function getSupabaseAdmin() {
+  return createServiceSupabaseClient();
+}
+
+Edited file
+C:\ai-academy-2026\fixdashboard\src\app\api\cron\mastery-update\route.ts
++5
+-8
+
+import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import { NextResponse } from 'next/server';
+import { createServiceSupabaseClient } from '@/lib/supabase-admin';
+import type { ClearanceLevel } from '@/lib/types';
+
+function getSupabaseAdmin() {
+  return createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.SUPABASE_SERVICE_KEY!
+  );
+}
+function getSupabaseAdmin() {
+  return createServiceSupabaseClient();
+}
+
+Great, thanks for the clear direction — we’re all done with the step‑by‑step plan in C:\ai-academy-2026\fixdashboard.
+
+Summary of what I implemented (all in C:\ai-academy-2026\fixdashboard)
+
+Locked down service‑role API routes
+Auth required for comments, peer‑review, tutor‑session, intel notifications, and registration.
+Files:
+route.ts
+route.ts
+route.ts
+route.ts
+route.ts
+
+Removed client‑supplied IDs and enforced ownership
+Client no longer sends author_id or auth_user_id; server derives identity from session.
+Files:
+SubmissionComments.tsx
+OnboardingWizard.tsx
+route.ts
+route.ts
+route.ts
+route.ts
+
+Fixed stored XSS in comments rendering
+Markdown now rendered via react-markdown + rehype-sanitize.
+Files:
+SubmissionComments.tsx
+package.json
+
+Fail‑closed cron auth
+All cron endpoints now return 503 if CRON_SECRET is missing.
+Files:
+route.ts
+route.ts
+route.ts
+route.ts
+route.ts
+
+Moved service‑role client to server‑only module
+New server‑only client and updated imports.
+Files:
+supabase-admin.ts
+supabase.ts
+plus imports updated across API routes and cron jobs.
+
+Important behavior change
+
+Registration now requires authentication; the server pulls email and auth_user_id from the session (no client‑supplied IDs). If you want public registration, we’ll need a different secure pattern (invite code, email verification, or admin approval workflow).
+Notes
+
+I added rehype-sanitize to package.json, but did not update package-lock.json yet.
+Next steps (pick one)
+
+I update package-lock.json (via npm install) and verify dependencies.
+I run a quick smoke check (lint or minimal tests) in fixdashboard.
+I prepare a concise diff report of all changes for review.
+Tell me which option you want.
+
+
+8 files changed
++122
+-122
+Undo
+
+Review
+fixdashboard/package.json
+fixdashboard/src/app/api/cron/deadline-reminders/route.ts
+fixdashboard/src/app/api/cron/intel-release/route.ts
+fixdashboard/src/app/api/cron/mastery-update/route.ts
+fixdashboard/src/app/api/cron/recognitions/route.ts
+fixdashboard/src/components/OnboardingWizard.tsx
+fixdashboard/src/components/SubmissionComments.tsx
+fixdashboard/src/lib/supabase.ts
